@@ -12,6 +12,7 @@ export type JobWaitPayload = {
   status: string;
   fileName?: string;
   steps?: JobStepPayload[];
+  metadata?: Record<string, unknown>;
 };
 
 export function terminalWaitState(data: JobWaitPayload): "done" | "error" | "wait" {

@@ -39,7 +39,7 @@ FILES
     --out, -o <path>                      Save to file or directory
   dillion files upload <path...> -p <pid> Upload one or more files
     --wait                                Wait until ingestion completes
-    --force                               Upload even if same file name exists in project
+    --force                               Deprecated, no effect (server skips exact copies)
 
 JOBS
   dillion jobs list -p <pid>              List jobs in a project

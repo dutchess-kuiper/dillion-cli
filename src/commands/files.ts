@@ -2,7 +2,7 @@ import { basename, dirname, join } from "path";
 import { mkdir } from "fs/promises";
 import { api, apiUpload, buildHeaders, failWithApiError, formatApiError, isOrgScopeApiError, explainNetworkError } from "../api";
 import { getConfig } from "../config";
-import { waitForJobCompletion } from "../jobWait";
+import { waitForJobCompletion, type JobWaitPayload } from "../jobWait";
 import { requireProjectId, resolveProjectId } from "../projectContext";
 import { parseFlags } from "../flags";
 
@@ -12,19 +12,36 @@ Usage: dillion files upload <file> [...] --project <id> [options]
   --wait              After each upload, wait until ingestion completes (see jobs wait)
   --interval <sec>    Poll interval when using --wait (default: 5)
   --timeout <sec>     Max wait seconds per file with --wait, 0 = no limit (default: 0)
-  --force             Upload even if a job with the same file name already exists
+  --force             Deprecated, has no effect (the server skips exact copies of files already in the project)
   --json              Raw JSON (per file or { uploads: [...] })
 
 Set a default project with: dillion project use <id>  (then -p is optional)
 `.trim();
 
-async function findExistingJobByFileName(projectId: string, fileName: string) {
-  const data = await api("/jobs/list", {
-    method: "POST",
-    body: { projectId, search: fileName, limit: 80 },
-  });
-  const jobs = (data.jobs ?? []) as Array<{ id: string; fileName: string; status: string }>;
-  return jobs.find((j) => j.fileName === fileName);
+/**
+ * When the server skipped an upload as an exact copy of a file already in the
+ * project (metadata.inconsistency_flags has "duplicate_content"), returns the
+ * message and JSON fields to report it. Otherwise null.
+ */
+export function contentDuplicateSkip(
+  fileName: string,
+  final: JobWaitPayload
+): {
+  message: string;
+  json: { skipped: true; reason: "duplicate_content"; existing_job_id: string | null };
+} | null {
+  const metadata = final.metadata ?? {};
+  const flags = metadata.inconsistency_flags;
+  if (!Array.isArray(flags) || !flags.includes("duplicate_content")) return null;
+  const existingJobId =
+    typeof metadata.content_duplicate_of_job_id === "string" ? metadata.content_duplicate_of_job_id : null;
+  const existingFileName =
+    typeof metadata.content_duplicate_of_file_name === "string" ? metadata.content_duplicate_of_file_name : null;
+  const original = existingFileName ?? (existingJobId ? `job ${existingJobId}` : "an existing file");
+  return {
+    message: `Skipped ${fileName}: identical to ${original} (already in this project)`,
+    json: { skipped: true, reason: "duplicate_content", existing_job_id: existingJobId },
+  };
 }
 
 export async function filesUploadCommand(args: string[]) {
@@ -41,7 +58,6 @@ export async function filesUploadCommand(args: string[]) {
   );
   const json = flags.json !== undefined;
   const wait = flags.wait !== undefined;
-  const force = flags.force !== undefined;
   const intervalSec = flags.interval ? parseFloat(flags.interval) : 5;
   const timeoutSec = flags.timeout !== undefined ? parseInt(flags.timeout, 10) : 0;
 
@@ -62,26 +78,6 @@ export async function filesUploadCommand(args: string[]) {
 
   for (const filePath of positional) {
     const baseName = basename(filePath);
-    if (!force) {
-      const existing = await findExistingJobByFileName(projectId, baseName);
-      if (existing) {
-        console.error(
-          `Skipping ${baseName}: a job with this file name already exists (job ${existing.id}, status=${existing.status}).\n` +
-            `  Use --force to upload anyway.`
-        );
-        if (json) {
-          results.push({
-            path: filePath,
-            skipped: true,
-            reason: "duplicate_file_name",
-            existing_job_id: existing.id,
-            existing_status: existing.status,
-          });
-        }
-        continue;
-      }
-    }
-
     const data = await apiUpload(filePath, projectId);
     const row: Record<string, unknown> = { path: filePath, ...data };
     results.push(row);
@@ -108,6 +104,14 @@ export async function filesUploadCommand(args: string[]) {
       });
       if (json) {
         row.job_completed = final;
+      }
+      const skip = contentDuplicateSkip(String(row.file_name ?? baseName), final);
+      if (skip) {
+        if (json) {
+          Object.assign(row, skip.json);
+        } else {
+          console.error(skip.message);
+        }
       }
     }
   }
