@@ -15,6 +15,28 @@ export type JobWaitPayload = {
   metadata?: Record<string, unknown>;
 };
 
+const str = (v: unknown) => (typeof v === "string" ? v : null);
+
+/**
+ * When the server skipped an upload as an exact copy of a file already in the
+ * project (metadata.inconsistency_flags has "duplicate_content"), returns the
+ * message and JSON fields to report it. Otherwise null.
+ */
+export function contentDuplicateSkip(fileName: string, final: JobWaitPayload) {
+  const metadata = final.metadata ?? {};
+  const flags = metadata.inconsistency_flags;
+  if (!Array.isArray(flags) || !flags.includes("duplicate_content")) return null;
+  const existingJobId = str(metadata.content_duplicate_of_job_id);
+  const existingFileName = str(metadata.content_duplicate_of_file_name);
+  const original = existingFileName
+    ? existingJobId ? `${existingFileName} (job ${existingJobId})` : existingFileName
+    : existingJobId ? `job ${existingJobId}` : "an existing file";
+  return {
+    message: `Skipped ${fileName}: identical to ${original} (already in this project)`,
+    json: { skipped: true, reason: "duplicate_content", existing_job_id: existingJobId } as const,
+  };
+}
+
 export function terminalWaitState(data: JobWaitPayload): "done" | "error" | "wait" {
   if (data.status === "failed") return "error";
   const failedStep = data.steps?.find((s) => s.status === "failed");
@@ -118,7 +140,8 @@ export async function waitForJobCompletion(options: {
       if (json && printJsonOnSuccess) {
         console.log(JSON.stringify(data, null, 2));
       } else if (!json) {
-        console.error(`Done: job ${jobId} completed (ingestion finished).`);
+        const skip = contentDuplicateSkip(data.fileName ?? jobId, data);
+        console.error(skip ? skip.message : `Done: job ${jobId} completed (ingestion finished).`);
       }
       return data;
     }
