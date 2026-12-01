@@ -50,7 +50,7 @@ JOBS
     --offset <n>                          Pagination offset
   dillion jobs get <job-id>               Get job details and steps
   dillion jobs wait <job-id>              Wait until job status is completed (ingestion done) or failed
-    --interval <sec>                      Poll interval (default: 5)
+    --interval <sec>                      Poll interval (default: 5; first re-poll after 1s, or the interval if shorter)
     --timeout <sec>                       Max wait, 0 = none (default: 0)
                                           (prints per-step timing while polling)
   dillion jobs archive <job-id...>        Archive jobs (excluded from search/agent, cannot be retried)

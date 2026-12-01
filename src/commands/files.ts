@@ -10,7 +10,7 @@ const FILES_UPLOAD_HELP = `
 Usage: dillion files upload <file> [...] --project <id> [options]
 
   --wait              After each upload, wait until ingestion completes (see jobs wait)
-  --interval <sec>    Poll interval when using --wait (default: 5)
+  --interval <sec>    Poll interval when using --wait (default: 5; first re-poll after 1s, or the interval if shorter)
   --timeout <sec>     Max wait seconds per file with --wait, 0 = no limit (default: 0)
   --force             Deprecated, no effect. The server skips exact copies of active files; --wait reports them.
   --json              Raw JSON (per file or { uploads: [...] })
