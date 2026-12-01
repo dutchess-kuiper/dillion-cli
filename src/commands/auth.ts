@@ -1,4 +1,5 @@
 import { explainNetworkError } from "../api";
+import { clientHeaders } from "../clientInfo";
 import {
   loadConfig,
   loadEffectiveConfig,
@@ -119,7 +120,7 @@ export async function authCommand(args: string[]) {
   let networkError: unknown;
   const res = await fetch(`${server}/orgs`, {
     method: "GET",
-    headers: { Authorization: `Bearer ${apiKey}` },
+    headers: { Authorization: `Bearer ${apiKey}`, ...clientHeaders() },
   }).catch((err) => {
     networkError = err;
     return null;
@@ -335,7 +336,7 @@ export function classifyOrgsStatus(
 async function checkStoredKey(config: Config): Promise<KeyCheck> {
   const res = await fetch(`${config.baseUrl}/orgs`, {
     method: "GET",
-    headers: { Authorization: `Bearer ${config.apiKey}` },
+    headers: { Authorization: `Bearer ${config.apiKey}`, ...clientHeaders() },
     signal: AbortSignal.timeout(AUTH_CHECK_TIMEOUT_MS),
   }).catch(() => null);
 
