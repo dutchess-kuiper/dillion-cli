@@ -111,6 +111,7 @@ export async function waitForJobCompletion(options: {
   const intervalMs = options.intervalSec * 1000;
   const timeoutMs = options.timeoutSec > 0 ? options.timeoutSec * 1000 : 0;
   const started = Date.now();
+  let firstPoll = true;
 
   for (;;) {
     if (timeoutMs > 0 && Date.now() - started > timeoutMs) {
@@ -137,11 +138,11 @@ export async function waitForJobCompletion(options: {
     }
 
     if (t === "done") {
+      const skip = contentDuplicateSkip(data.fileName ?? jobId, data);
       if (json && printJsonOnSuccess) {
-        console.log(JSON.stringify(data, null, 2));
+        console.log(JSON.stringify({ ...data, ...skip?.json }, null, 2));
       } else if (!json) {
-        const skip = contentDuplicateSkip(data.fileName ?? jobId, data);
-        console.error(skip ? skip.message : `Done: job ${jobId} completed (ingestion finished).`);
+        console.error(skip?.message ?? `Done: job ${jobId} completed (ingestion finished).`);
       }
       return data;
     }
@@ -156,6 +157,8 @@ export async function waitForJobCompletion(options: {
       process.exit(1);
     }
 
-    await new Promise((r) => setTimeout(r, intervalMs));
+    // First re-poll after at most 1s: a skipped copy is usually done by then.
+    await new Promise((r) => setTimeout(r, firstPoll ? Math.min(1000, intervalMs) : intervalMs));
+    firstPoll = false;
   }
 }
