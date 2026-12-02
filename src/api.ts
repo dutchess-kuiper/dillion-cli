@@ -4,6 +4,7 @@ import { isIP } from "net";
 import { basename, dirname } from "path";
 import { getConfig } from "./config";
 import { getOrgOverride } from "./orgContext";
+import { clientHeaders } from "./clientInfo";
 
 let _config: { apiKey: string; baseUrl: string } | null = null;
 
@@ -20,6 +21,7 @@ export function buildHeaders(
 ): Record<string, string> {
   const headers: Record<string, string> = {
     Authorization: `Bearer ${apiKey}`,
+    ...clientHeaders(),
     ...extra,
   };
   const orgId = getOrgOverride();

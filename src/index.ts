@@ -9,6 +9,7 @@ import { join } from "path";
 import { loadEffectiveConfig } from "./config";
 import { classifyOrgIdFlag, looksLikeOrgId, resolveOrgOverride, setOrgOverride } from "./orgContext";
 import { normalizeHelpArgs, resolveHelp, rewriteHelpArgs, wantsHelp } from "./commands/help";
+import { setInvocation } from "./clientInfo";
 
 const UPDATE_CHECK_FILE = join(homedir(), ".config", "dillion", "last_update_check");
 const CHECK_INTERVAL = 24 * 60 * 60 * 1000; // 24 hours
@@ -83,6 +84,7 @@ const command = args[0];
 const subcommand = args[1];
 const rest = args.slice(1);
 const subrest = args.slice(2);
+setInvocation(VERSION, args);
 
 const HELP = `
 dillion - CLI for Dillion Bastion API
