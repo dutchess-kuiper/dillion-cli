@@ -39,7 +39,7 @@ FILES
     --out, -o <path>                      Save to file or directory
   dillion files upload <path...> -p <pid> Upload one or more files
     --wait                                Wait until ingestion completes
-    --force                               Upload even if same file name exists in project
+    --force                               Deprecated, no effect (server skips exact copies of finished files; --wait reports them)
 
 JOBS
   dillion jobs list -p <pid>              List jobs in a project
@@ -50,7 +50,7 @@ JOBS
     --offset <n>                          Pagination offset
   dillion jobs get <job-id>               Get job details and steps
   dillion jobs wait <job-id>              Wait until job status is completed (ingestion done) or failed
-    --interval <sec>                      Poll interval (default: 5)
+    --interval <sec>                      Poll interval (default: 5; first re-poll after 1s, or the interval if shorter)
     --timeout <sec>                       Max wait, 0 = none (default: 0)
                                           (prints per-step timing while polling)
   dillion jobs archive <job-id...>        Archive jobs (excluded from search/agent, cannot be retried)

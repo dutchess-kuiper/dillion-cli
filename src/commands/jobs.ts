@@ -157,7 +157,7 @@ Usage: dillion jobs wait <job-id> [options]
 Poll until the job finishes ingestion (status becomes completed) or fails.
 Shows per-step timing while waiting (from job step started/completed timestamps).
 
-  --interval <sec>   Seconds between polls (default: 5)
+  --interval <sec>   Seconds between polls (default: 5; first re-poll after 1s, or the interval if shorter)
   --timeout <sec>    Give up after this many seconds (default: 0 = no limit)
   --json             Print final job payload as JSON on success
 

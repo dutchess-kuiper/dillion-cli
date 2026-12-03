@@ -2,7 +2,7 @@ import { basename, dirname, join } from "path";
 import { mkdir } from "fs/promises";
 import { api, apiUpload, buildHeaders, failWithApiError, formatApiError, isOrgScopeApiError, explainNetworkError } from "../api";
 import { getConfig } from "../config";
-import { waitForJobCompletion } from "../jobWait";
+import { contentDuplicateSkip, waitForJobCompletion } from "../jobWait";
 import { requireProjectId, resolveProjectId } from "../projectContext";
 import { parseFlags } from "../flags";
 
@@ -10,22 +10,13 @@ const FILES_UPLOAD_HELP = `
 Usage: dillion files upload <file> [...] --project <id> [options]
 
   --wait              After each upload, wait until ingestion completes (see jobs wait)
-  --interval <sec>    Poll interval when using --wait (default: 5)
+  --interval <sec>    Poll interval when using --wait (default: 5; first re-poll after 1s, or the interval if shorter)
   --timeout <sec>     Max wait seconds per file with --wait, 0 = no limit (default: 0)
-  --force             Upload even if a job with the same file name already exists
+  --force             Deprecated, no effect. The server skips exact copies of finished files; --wait reports them.
   --json              Raw JSON (per file or { uploads: [...] })
 
 Set a default project with: dillion project use <id>  (then -p is optional)
 `.trim();
-
-async function findExistingJobByFileName(projectId: string, fileName: string) {
-  const data = await api("/jobs/list", {
-    method: "POST",
-    body: { projectId, search: fileName, limit: 80 },
-  });
-  const jobs = (data.jobs ?? []) as Array<{ id: string; fileName: string; status: string }>;
-  return jobs.find((j) => j.fileName === fileName);
-}
 
 export async function filesUploadCommand(args: string[]) {
   const { flags, positional } = parseFlags(args);
@@ -41,7 +32,6 @@ export async function filesUploadCommand(args: string[]) {
   );
   const json = flags.json !== undefined;
   const wait = flags.wait !== undefined;
-  const force = flags.force !== undefined;
   const intervalSec = flags.interval ? parseFloat(flags.interval) : 5;
   const timeoutSec = flags.timeout !== undefined ? parseInt(flags.timeout, 10) : 0;
 
@@ -62,26 +52,6 @@ export async function filesUploadCommand(args: string[]) {
 
   for (const filePath of positional) {
     const baseName = basename(filePath);
-    if (!force) {
-      const existing = await findExistingJobByFileName(projectId, baseName);
-      if (existing) {
-        console.error(
-          `Skipping ${baseName}: a job with this file name already exists (job ${existing.id}, status=${existing.status}).\n` +
-            `  Use --force to upload anyway.`
-        );
-        if (json) {
-          results.push({
-            path: filePath,
-            skipped: true,
-            reason: "duplicate_file_name",
-            existing_job_id: existing.id,
-            existing_status: existing.status,
-          });
-        }
-        continue;
-      }
-    }
-
     const data = await apiUpload(filePath, projectId);
     const row: Record<string, unknown> = { path: filePath, ...data };
     results.push(row);
@@ -107,7 +77,7 @@ export async function filesUploadCommand(args: string[]) {
         ...(json ? { printJsonOnSuccess: false as const } : {}),
       });
       if (json) {
-        row.job_completed = final;
+        Object.assign(row, { job_completed: final }, contentDuplicateSkip(String(row.file_name ?? baseName), final)?.json);
       }
     }
   }
