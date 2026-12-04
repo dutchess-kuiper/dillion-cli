@@ -1,4 +1,4 @@
-import { join, resolve } from "path";
+import { basename, join, resolve } from "path";
 import { api, apiDownloadToFile } from "../api";
 import { parseFlags } from "../flags";
 
@@ -69,11 +69,11 @@ export type Markup = {
  * Make text safe to print to a terminal: markup content is written by other
  * people, so control characters (ESC sequences, carriage returns, C1 codes)
  * and bidi overrides are shown as visible escapes instead of being
- * interpreted. Newlines are kept.
+ * interpreted. Newlines and tabs are kept.
  */
 export function terminalSafe(text: string): string {
   return text.replace(
-    /[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g,
+    /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g,
     (ch) => `\\u{${ch.codePointAt(0)!.toString(16)}}`,
   );
 }
@@ -248,18 +248,11 @@ export async function markupsCommand(args: string[]) {
   }
 }
 
-function wantsHelp(flags: Record<string, string | true | undefined>): boolean {
-  return flags.help !== undefined || flags.h !== undefined;
-}
 
 async function markupsList(args: string[]) {
   const { flags, positional } = parseFlags(args);
   const usage =
     "Usage: dillion artifacts markups list <report-id> [--version N] [--status open|resolved|all] [--author <user-id>|me] [--json]";
-  if (wantsHelp(flags)) {
-    console.log(usage);
-    return;
-  }
   failOnUnknownFlags(flags, ["version", "v", "status", "author", "json"], usage);
   const reportId = positional[0];
   if (!reportId) {
@@ -284,10 +277,6 @@ async function markupsList(args: string[]) {
 async function markupsGet(args: string[]) {
   const { flags, positional } = parseFlags(args);
   const usage = "Usage: dillion artifacts markups get <markup-id> [--save-ink <dir>] [--json]";
-  if (wantsHelp(flags)) {
-    console.log(usage);
-    return;
-  }
   failOnUnknownFlags(flags, ["save-ink", "json"], usage);
   const markupId = positional[0];
   if (!markupId) {
@@ -306,11 +295,15 @@ async function markupsGet(args: string[]) {
       console.error(`Markup ${m.id} has no ink PNG`);
       process.exit(1);
     }
-    savedTo = join(resolve(saveInk), `${m.id}.png`);
+    // basename: the file name comes from the server's id; never let it
+    // climb out of the chosen directory.
+    savedTo = join(resolve(saveInk), `${basename(m.id)}.png`);
     await apiDownloadToFile(`/markups/${encodeURIComponent(m.id)}/ink-png`, savedTo);
   }
   if (flags.json !== undefined) {
-    console.log(JSON.stringify(savedTo ? { ...m, ink_png_path: savedTo } : m, null, 2));
+    // The API object, unchanged; where the PNG went goes to stderr.
+    console.log(JSON.stringify(m, null, 2));
+    if (savedTo) console.error(`✓ Wrote ${savedTo}`);
     return;
   }
   console.log(terminalSafe(formatMarkupDetail(m)));
@@ -320,10 +313,6 @@ async function markupsGet(args: string[]) {
 async function markupsReply(args: string[]) {
   const { flags, positional } = parseFlags(args);
   const usage = 'Usage: dillion artifacts markups reply <markup-id> "<text>"';
-  if (wantsHelp(flags)) {
-    console.log(usage);
-    return;
-  }
   failOnUnknownFlags(flags, ["json"], usage);
   const [markupId, ...textParts] = positional;
   const text = textParts.join(" ").trim();
@@ -345,13 +334,15 @@ async function markupsReply(args: string[]) {
 async function markupsSetStatus(args: string[], action: "resolve" | "reopen") {
   const { flags, positional } = parseFlags(args);
   const usage = `Usage: dillion artifacts markups ${action} <markup-id> [--note "<text>"]`;
-  if (wantsHelp(flags)) {
-    console.log(usage);
-    return;
-  }
   failOnUnknownFlags(flags, ["note", "json"], usage);
   const markupId = positional[0];
   if (!markupId) {
+    console.error(usage);
+    process.exit(1);
+  }
+  // `resolve m1 Fixed in v4` (forgot --note) must not resolve and drop the note.
+  if (positional.length > 1) {
+    console.error(`Unexpected text after the markup id. To add a note, use: --note "${positional.slice(1).join(" ")}"`);
     console.error(usage);
     process.exit(1);
   }
