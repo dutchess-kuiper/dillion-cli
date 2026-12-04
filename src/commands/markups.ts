@@ -96,7 +96,8 @@ function failOnUnknownFlags(
 ): void {
   const bad = unknownFlags(flags, allowed);
   if (bad.length === 0) return;
-  console.error(`Unknown option${bad.length > 1 ? "s" : ""}: ${bad.map((f) => `--${f}`).join(", ")}`);
+  // Don't echo the rejected option: it may be a pasted secret (CI logs).
+  console.error(bad.length > 1 ? "Unknown options." : "Unknown option.");
   console.error(usage);
   process.exit(1);
 }
@@ -221,6 +222,25 @@ export function formatMarkupDetail(m: Markup): string {
 
 // ─── command wrappers ───────────────────────────────────────────────────────
 
+/** Flags that never take a value; the shared parser would swallow the next word. */
+const BOOLEAN_FLAGS = new Set(["--json", "--help", "-h"]);
+
+/**
+ * parseFlags, but `--json` (and help) never consume the next argument:
+ * `resolve m1 --json "Fixed in v4"` must leave the text positional so it is
+ * rejected, not silently taken as the flag's value.
+ */
+export function parseMarkupArgs(args: string[]): ReturnType<typeof parseFlags> {
+  return parseFlags(args.map((a) => (BOOLEAN_FLAGS.has(a) ? `--${a.replace(/^-+/, "")}=` : a)));
+}
+
+function failOnExtraPositionals(positional: string[], usage: string): void {
+  if (positional.length <= 1) return;
+  console.error("Expected exactly one id.");
+  console.error(usage);
+  process.exit(1);
+}
+
 export async function markupsCommand(args: string[]) {
   const sub = args[0];
   const rest = args.slice(1);
@@ -250,10 +270,11 @@ export async function markupsCommand(args: string[]) {
 
 
 async function markupsList(args: string[]) {
-  const { flags, positional } = parseFlags(args);
+  const { flags, positional } = parseMarkupArgs(args);
   const usage =
     "Usage: dillion artifacts markups list <report-id> [--version N] [--status open|resolved|all] [--author <user-id>|me] [--json]";
   failOnUnknownFlags(flags, ["version", "v", "status", "author", "json"], usage);
+  failOnExtraPositionals(positional, usage);
   const reportId = positional[0];
   if (!reportId) {
     console.error(usage);
@@ -275,9 +296,10 @@ async function markupsList(args: string[]) {
 }
 
 async function markupsGet(args: string[]) {
-  const { flags, positional } = parseFlags(args);
+  const { flags, positional } = parseMarkupArgs(args);
   const usage = "Usage: dillion artifacts markups get <markup-id> [--save-ink <dir>] [--json]";
   failOnUnknownFlags(flags, ["save-ink", "json"], usage);
+  failOnExtraPositionals(positional, usage);
   const markupId = positional[0];
   if (!markupId) {
     console.error(usage);
@@ -311,7 +333,7 @@ async function markupsGet(args: string[]) {
 }
 
 async function markupsReply(args: string[]) {
-  const { flags, positional } = parseFlags(args);
+  const { flags, positional } = parseMarkupArgs(args);
   const usage = 'Usage: dillion artifacts markups reply <markup-id> "<text>"';
   failOnUnknownFlags(flags, ["json"], usage);
   const [markupId, ...textParts] = positional;
@@ -332,7 +354,7 @@ async function markupsReply(args: string[]) {
 }
 
 async function markupsSetStatus(args: string[], action: "resolve" | "reopen") {
-  const { flags, positional } = parseFlags(args);
+  const { flags, positional } = parseMarkupArgs(args);
   const usage = `Usage: dillion artifacts markups ${action} <markup-id> [--note "<text>"]`;
   failOnUnknownFlags(flags, ["note", "json"], usage);
   const markupId = positional[0];
@@ -342,7 +364,8 @@ async function markupsSetStatus(args: string[], action: "resolve" | "reopen") {
   }
   // `resolve m1 Fixed in v4` (forgot --note) must not resolve and drop the note.
   if (positional.length > 1) {
-    console.error(`Unexpected text after the markup id. To add a note, use: --note "${positional.slice(1).join(" ")}"`);
+    // Don't echo the extra text: it may be a pasted secret (CI logs).
+    console.error('Unexpected text after the markup id. To add a note, use --note "<text>".');
     console.error(usage);
     process.exit(1);
   }
