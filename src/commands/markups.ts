@@ -231,7 +231,14 @@ const BOOLEAN_FLAGS = new Set(["--json", "--help", "-h"]);
  * rejected, not silently taken as the flag's value.
  */
 export function parseMarkupArgs(args: string[]): ReturnType<typeof parseFlags> {
-  return parseFlags(args.map((a) => (BOOLEAN_FLAGS.has(a) ? `--${a.replace(/^-+/, "")}=` : a)));
+  // Only before `--`: everything after it is literal text (`reply m1 -- --json`).
+  const end = args.indexOf("--");
+  const head = end === -1 ? args : args.slice(0, end);
+  const tail = end === -1 ? [] : args.slice(end);
+  return parseFlags([
+    ...head.map((a) => (BOOLEAN_FLAGS.has(a) ? `--${a.replace(/^-+/, "")}=` : a)),
+    ...tail,
+  ]);
 }
 
 function failOnExtraPositionals(positional: string[], usage: string): void {
