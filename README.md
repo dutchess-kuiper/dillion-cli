@@ -119,6 +119,8 @@ dillion files search "agreement" -p <project-id> --json
 
 `--out` is treated as a directory when downloading multiple jobs or when the path looks like a folder; otherwise it is the literal output filename.
 
+`--format txt` reads long documents a page at a time (a couple of million characters per request), so a 15M-character PDF arrives in several short requests rather than one long one. If the document's extraction is re-run mid-read, the download starts over (up to 3 times) instead of mixing the two versions.
+
 Upload files for ingestion:
 
 ```sh
