@@ -329,14 +329,90 @@ async function downloadOriginalJobs(options: {
   return [...fetched, ...missing];
 }
 
+type TextPage = {
+  jobId?: string;
+  fileName?: string;
+  text?: string;
+  offset?: number;
+  totalChars?: number;
+  version?: string;
+  nextOffset?: number | null;
+};
+
+// A re-run extract replaces the text while it is being read; the server then
+// answers 409 and the read starts over, at most this many times.
+const TEXT_READ_RESTARTS = 3;
+
+/**
+ * A document's text, read a page at a time: bastion sends at most a couple of
+ * million characters per request, with the offset of the next page and the
+ * version every page must come from. A server from before paging ignores
+ * offset and sends the whole text with no nextOffset, which reads as one page.
+ */
 async function fetchTextJob(options: {
   jobId: string;
   projectId?: string;
 }) {
   const { apiKey, baseUrl } = await getConfig();
-  const url = new URL(`${baseUrl}/files/text/${options.jobId}`);
-  if (options.projectId) url.searchParams.set("projectId", options.projectId);
 
+  for (let attempt = 0; ; attempt++) {
+    const parts: string[] = [];
+    let first: TextPage | undefined;
+    let offset = 0;
+    let version: string | undefined;
+    let changed = false;
+
+    while (true) {
+      const url = new URL(`${baseUrl}/files/text/${options.jobId}`);
+      if (options.projectId) url.searchParams.set("projectId", options.projectId);
+      url.searchParams.set("offset", String(offset));
+      if (version) url.searchParams.set("version", version);
+
+      const page = await fetchTextPage(url, apiKey);
+      if (page === "changed") {
+        changed = true;
+        break;
+      }
+      if (typeof page.text !== "string") {
+        throw new Error("Text payload missing from response");
+      }
+      if (typeof page.offset === "number" && page.offset !== offset) {
+        throw new Error(`asked for text from offset ${offset}, got offset ${page.offset}`);
+      }
+      first ??= page;
+      version ??= page.version;
+      parts.push(page.text);
+
+      const next = page.nextOffset;
+      if (next === undefined || next === null) break;
+      if (!Number.isInteger(next) || next <= offset) {
+        throw new Error(`the server sent a bad nextOffset (${next}) after offset ${offset}`);
+      }
+      offset = next;
+    }
+
+    if (changed) {
+      if (attempt < TEXT_READ_RESTARTS) continue;
+      throw new Error("the document's text kept changing while it was read (its extraction is being re-run); try again later");
+    }
+
+    const text = parts.join("");
+    // Pages count characters as Postgres does (code points); a short total
+    // means a page went missing.
+    if (typeof first!.totalChars === "number" && parts.length > 1 && countCodePoints(text) !== first!.totalChars) {
+      throw new Error(`got ${countCodePoints(text)} of ${first!.totalChars} characters`);
+    }
+
+    return {
+      jobId: first!.jobId || options.jobId,
+      fileName: sanitizeFileName(first!.fileName || defaultFileName(options.jobId, "txt")),
+      text,
+    };
+  }
+}
+
+/** One page of text, or "changed" when the text was replaced since the version asked for. */
+async function fetchTextPage(url: URL, apiKey: string): Promise<TextPage | "changed"> {
   // A network failure here is this file's error (the batch reports it and
   // keeps going), not a reason to exit before the other files are reported.
   let res: Response;
@@ -355,6 +431,7 @@ async function fetchTextJob(options: {
   } catch (err) {
     throw new Error(`the response was cut off (${err instanceof Error ? err.message : String(err)})`);
   }
+  if (res.status === 409 && url.searchParams.has("version")) return "changed";
   if (!res.ok) {
     if (res.status === 404 && body.includes("Cannot GET")) {
       throw new Error("Server does not support txt downloads yet.");
@@ -369,16 +446,27 @@ async function fetchTextJob(options: {
     throw new Error(formatApiError(res.status, body));
   }
 
-  const data = JSON.parse(body) as { jobId?: string; fileName?: string; text?: string };
-  if (typeof data.text !== "string") {
-    throw new Error("Text payload missing from response");
+  try {
+    return JSON.parse(body) as TextPage;
+  } catch {
+    throw new Error("the response was cut off (not valid JSON)");
   }
+}
 
-  return {
-    jobId: data.jobId || options.jobId,
-    fileName: sanitizeFileName(data.fileName || defaultFileName(options.jobId, "txt")),
-    text: data.text,
-  };
+/** Characters as Postgres counts them: code points, not UTF-16 units. */
+function countCodePoints(text: string): number {
+  let count = text.length;
+  for (let i = 0; i < text.length; i++) {
+    const unit = text.charCodeAt(i);
+    if (unit >= 0xd800 && unit <= 0xdbff) {
+      const low = text.charCodeAt(i + 1);
+      if (low >= 0xdc00 && low <= 0xdfff) {
+        count--;
+        i++;
+      }
+    }
+  }
+  return count;
 }
 
 async function saveDownload(options: {
