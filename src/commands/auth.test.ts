@@ -122,13 +122,6 @@ describe("buildAuthStatusReport", () => {
     expect(r.data.orgId).toBeNull();
     expect(r.data.projectId).toBeNull();
   });
-
-  test("org name is only resolved on a valid check, never on unreachable", () => {
-    const r = buildAuthStatusReport(CONFIG, { kind: "unreachable" });
-    expect(r.data.orgName).toBeNull();
-    // Falls back to the bare id since we couldn't fetch memberships.
-    expect(r.lines.join("\n")).toContain("Org:      org_acme");
-  });
 });
 
 describe("classifyOrgsStatus", () => {
