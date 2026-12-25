@@ -1,10 +1,13 @@
 import { basename, dirname, join } from "path";
 import { mkdir } from "fs/promises";
-import { api, apiUpload, buildHeaders, failWithApiError, formatApiError, isOrgScopeApiError, explainNetworkError } from "../api";
+import { api, apiUpload, buildHeaders, failWithApiError, formatApiError, isOrgScopeApiError, explainNetworkError, writeResponseToFile } from "../api";
 import { getConfig } from "../config";
 import { contentDuplicateSkip, waitForJobCompletion } from "../jobWait";
 import { requireProjectId, resolveProjectId } from "../projectContext";
 import { parseFlags } from "../flags";
+
+// Files fetched at once by a batch download: caps memory here and load on bastion.
+const DOWNLOAD_CONCURRENCY = 4;
 
 const FILES_UPLOAD_HELP = `
 Usage: dillion files upload <file> [...] --project <id> [options]
@@ -162,15 +165,13 @@ export async function filesDownloadCommand(args: string[]) {
     }
 
     // One bad job id must not lose the others: each file reports its own error.
-    const files = await Promise.all(
-      positional.map(async (jobId) => {
-        try {
-          return await fetchTextJob({ jobId, projectId });
-        } catch (error) {
-          return { jobId, error: error instanceof Error ? error.message : String(error) };
-        }
-      })
-    );
+    const files = await mapLimit(positional, DOWNLOAD_CONCURRENCY, async (jobId) => {
+      try {
+        return await fetchTextJob({ jobId, projectId });
+      } catch (error) {
+        return { jobId, error: error instanceof Error ? error.message : String(error) };
+      }
+    });
     console.log(JSON.stringify({ files }, null, 2));
     reportJsonDownloadFailures(
       files.map((f) => ({ jobId: f.jobId, error: "error" in f ? f.error : undefined })),
@@ -199,24 +200,22 @@ export async function filesDownloadCommand(args: string[]) {
     return;
   }
 
-  const results = await Promise.all(
-    positional.map(async (jobId) => {
-      try {
-        const file = await fetchTextJob({ jobId, projectId });
-        const savedTo = await saveDownload({
-          buffer: Buffer.from(file.text, "utf-8"),
-          fileName: file.fileName,
-          out,
-          multiple: positional.length > 1,
-        });
+  const results = await mapLimit(positional, DOWNLOAD_CONCURRENCY, async (jobId) => {
+    try {
+      const file = await fetchTextJob({ jobId, projectId });
+      const savedTo = await saveDownload({
+        buffer: Buffer.from(file.text, "utf-8"),
+        fileName: file.fileName,
+        out,
+        multiple: positional.length > 1,
+      });
 
-        return { jobId: file.jobId, fileName: file.fileName, savedTo };
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        return { jobId, error: message };
-      }
-    })
-  );
+      return { jobId: file.jobId, fileName: file.fileName, savedTo };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      return { jobId, error: message };
+    }
+  });
 
   for (const result of results) {
     if (result.error) {
@@ -294,39 +293,48 @@ async function downloadOriginalJobs(options: {
   const entries = Array.isArray(data.urls) ? data.urls : [];
   const missing = missingJobIds(options.jobIds, entries)
     .map((jobId) => ({ jobId, error: "not returned by the server" }) as { jobId: string; error?: string; fileName?: string; savedTo?: string });
-  const fetched = await Promise.all(
-    entries.map(async (entry: any) => {
-      const jobId = String(entry.jobId || "");
+  const fetched = await mapLimit(entries, DOWNLOAD_CONCURRENCY, async (entry: any) => {
+    const jobId = String(entry.jobId || "");
 
-      try {
-        if (entry.error) {
-          throw new Error(entry.error);
-        }
-        if (!entry.url) {
-          throw new Error("Download URL missing from response");
-        }
+    try {
+      if (entry.error) {
+        throw new Error(entry.error);
+      }
+      if (!entry.url) {
+        throw new Error("Download URL missing from response");
+      }
 
-        const res = await fetch(entry.url);
-        if (!res.ok) {
-          throw new Error(`Signed URL download failed with ${res.status}`);
-        }
+      const res = await fetch(entry.url);
+      if (!res.ok) {
+        throw new Error(`Signed URL download failed with ${res.status}`);
+      }
 
-        const fileName = sanitizeFileName(entry.fileName || defaultFileName(jobId, "original"));
-        const savedTo = await saveDownload({
-          buffer: Buffer.from(await res.arrayBuffer()),
-          fileName,
-          out: options.out,
-          multiple: options.multiple,
-        });
+      const fileName = sanitizeFileName(entry.fileName || defaultFileName(jobId, "original"));
+      const savedTo = resolveOutputPath({ fileName, out: options.out, multiple: options.multiple });
+      await writeResponseToFile(res, savedTo);
 
-        return { jobId, fileName, savedTo };
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        return { jobId, error: message };
+      return { jobId, fileName, savedTo };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      return { jobId, error: message };
+    }
+  });
+  return [...fetched, ...missing];
+}
+
+/** `Promise.all(items.map(fn))` with at most `limit` calls running; same result order. */
+async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let next = 0;
+  await Promise.all(
+    Array.from({ length: Math.min(limit, items.length) }, async () => {
+      while (next < items.length) {
+        const i = next++;
+        results[i] = await fn(items[i]!);
       }
     })
   );
-  return [...fetched, ...missing];
+  return results;
 }
 
 async function fetchTextJob(options: {

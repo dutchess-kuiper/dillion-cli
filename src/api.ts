@@ -1,7 +1,7 @@
-import { mkdir, writeFile } from "fs/promises";
+import { mkdir, open, rename, rm } from "fs/promises";
 import { lookup } from "dns/promises";
 import { isIP } from "net";
-import { basename, dirname } from "path";
+import { basename, dirname, join } from "path";
 import { getConfig } from "./config";
 import { getOrgOverride } from "./orgContext";
 import { clientHeaders } from "./clientInfo";
@@ -369,8 +369,31 @@ export async function apiDownloadToFile(path: string, outPath: string): Promise<
     const err = await res.text();
     failWithApiError(res.status, err);
   }
-  await mkdir(dirname(outPath), { recursive: true });
-  await writeFile(outPath, Buffer.from(await res.arrayBuffer()));
+  await writeResponseToFile(res, outPath);
+}
+
+/**
+ * Stream a response body to `target` a chunk at a time, so a large file never
+ * sits in memory. Writes a temp file beside the target and renames it, so a
+ * failed download leaves no partial file (and keeps any older one).
+ */
+export async function writeResponseToFile(res: Response, target: string): Promise<void> {
+  await mkdir(dirname(target), { recursive: true });
+  // Not derived from the target's name, which may already be at the length limit.
+  const temp = join(dirname(target), `.dillion-${crypto.randomUUID()}.part`);
+  try {
+    const file = await open(temp, "wx");
+    try {
+      // writeFile on a handle writes the whole chunk at the current position.
+      for await (const chunk of res.body ?? []) await file.writeFile(chunk);
+    } finally {
+      await file.close();
+    }
+    await rename(temp, target);
+  } catch (error) {
+    await rm(temp, { force: true });
+    throw error;
+  }
 }
 
 /** GET bastion `/projects` (optional `name` substring filter). */
