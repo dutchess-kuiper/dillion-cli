@@ -1,6 +1,6 @@
 import { basename, dirname, join } from "path";
 import { mkdir } from "fs/promises";
-import { api, apiUpload, buildHeaders, failWithApiError, formatApiError, isOrgScopeApiError, explainNetworkError } from "../api";
+import { api, apiUpload, uploadFileResult, buildHeaders, failWithApiError, formatApiError, isOrgScopeApiError, explainNetworkError } from "../api";
 import { getConfig } from "../config";
 import { contentDuplicateSkip, waitForJobCompletion } from "../jobWait";
 import { requireProjectId, resolveProjectId } from "../projectContext";
@@ -50,25 +50,50 @@ export async function filesUploadCommand(args: string[]) {
 
   const results: Record<string, unknown>[] = [];
 
+  const printUpload = (row: Record<string, unknown>, baseName: string) => {
+    const jobId = row.job_id as string | undefined;
+    const fileName = row.file_name as string | undefined;
+    const s3Key = row.s3_key as string | undefined;
+    if (jobId) {
+      const s3Note = s3Key ? `  s3_key=${s3Key}` : "";
+      console.log(`${fileName ?? baseName}  job_id=${jobId}${s3Note}`);
+    } else {
+      console.log(JSON.stringify(row));
+    }
+  };
+
+  if (!wait) {
+    // Without --wait, small files upload several at a time; output stays in argument order.
+    const outcomes = uploadConcurrently(positional, projectId);
+    let failed = false;
+    for (let i = 0; i < positional.length; i++) {
+      const outcome = await outcomes[i]!;
+      if ("skipped" in outcome) continue;
+      if ("error" in outcome) {
+        console.error(outcome.error);
+        failed = true;
+        continue;
+      }
+      const row: Record<string, unknown> = { path: positional[i], ...outcome.data };
+      results.push(row);
+      if (!json) printUpload(row, basename(positional[i]!));
+    }
+    if (json && results.length > 0) {
+      console.log(JSON.stringify(positional.length === 1 ? results[0] : { uploads: results }, null, 2));
+    }
+    if (failed) process.exit(1);
+    return;
+  }
+
   for (const filePath of positional) {
     const baseName = basename(filePath);
     const data = await apiUpload(filePath, projectId);
     const row: Record<string, unknown> = { path: filePath, ...data };
     results.push(row);
 
-    if (!json) {
-      const jobId = row.job_id as string | undefined;
-      const fileName = row.file_name as string | undefined;
-      const s3Key = row.s3_key as string | undefined;
-      if (jobId) {
-        const s3Note = s3Key ? `  s3_key=${s3Key}` : "";
-        console.log(`${fileName ?? baseName}  job_id=${jobId}${s3Note}`);
-      } else {
-        console.log(JSON.stringify(row));
-      }
-    }
+    if (!json) printUpload(row, baseName);
 
-    if (wait && row.job_id) {
+    if (row.job_id) {
       const final = await waitForJobCompletion({
         jobId: String(row.job_id),
         intervalSec,
@@ -85,6 +110,50 @@ export async function filesUploadCommand(args: string[]) {
   if (json) {
     console.log(JSON.stringify(positional.length === 1 ? results[0] : { uploads: results }, null, 2));
   }
+}
+
+/** Files at or under this size upload up to PARALLEL_UPLOADS at a time; bigger ones upload alone,
+ * because bastion holds each upload in memory (about 5x its size) until it is forwarded. */
+const PARALLEL_UPLOAD_MAX_BYTES = 5 * 1024 * 1024;
+const PARALLEL_UPLOADS = 8;
+
+type UploadOutcome = Awaited<ReturnType<typeof uploadFileResult>> | { skipped: true };
+
+/**
+ * Start uploads in argument order. After the first failure no further upload starts
+ * (those resolve as skipped); uploads already running finish so they can be reported.
+ */
+function uploadConcurrently(paths: string[], projectId: string): Promise<UploadOutcome>[] {
+  let active = 0;
+  let exclusive = false;
+  let stopped = false;
+  let wake: () => void = () => {};
+  const changed = () => new Promise<void>((resolve) => (wake = resolve));
+  let previousStart: Promise<unknown> = Promise.resolve();
+
+  return paths.map((filePath) => {
+    const small = Bun.file(filePath).size <= PARALLEL_UPLOAD_MAX_BYTES;
+    const started = previousStart.then(async () => {
+      while (!stopped && (exclusive || (small ? active >= PARALLEL_UPLOADS : active > 0))) await changed();
+      if (stopped) return false;
+      active++;
+      if (!small) exclusive = true;
+      return true;
+    });
+    previousStart = started;
+    return started.then(async (go): Promise<UploadOutcome> => {
+      if (!go) return { skipped: true };
+      try {
+        const result = await uploadFileResult(filePath, projectId);
+        if ("error" in result) stopped = true;
+        return result;
+      } finally {
+        active--;
+        if (!small) exclusive = false;
+        wake();
+      }
+    });
+  });
 }
 
 export async function filesSearchCommand(args: string[]) {

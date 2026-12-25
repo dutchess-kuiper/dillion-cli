@@ -290,12 +290,24 @@ export async function apiBaseUrl(): Promise<string> {
 
 /** POST multipart to bastion `/upload` (ingestion proxy). Field name: `file`. */
 export async function apiUpload(filePath: string, projectId: string): Promise<Record<string, unknown>> {
+  const result = await uploadFileResult(filePath, projectId);
+  if ("error" in result) {
+    console.error(result.error);
+    process.exit(1);
+  }
+  return result.data;
+}
+
+/** apiUpload without the exit: the error message is returned so concurrent uploads can finish and report. */
+export async function uploadFileResult(
+  filePath: string,
+  projectId: string
+): Promise<{ data: Record<string, unknown> } | { error: string }> {
   const { apiKey, baseUrl } = await config();
 
   const file = Bun.file(filePath);
   if (!(await file.exists())) {
-    console.error(`File not found: ${filePath}`);
-    process.exit(1);
+    return { error: `File not found: ${filePath}` };
   }
 
   const name = basename(filePath);
@@ -303,18 +315,22 @@ export async function apiUpload(filePath: string, projectId: string): Promise<Re
   formData.append("file", file, name);
 
   const url = `${baseUrl}/upload?project_id=${encodeURIComponent(projectId)}`;
-  const res = await fetchOrExit(url, {
-    method: "POST",
-    headers: buildHeaders(apiKey),
-    body: formData,
-  });
-
-  if (!res.ok) {
-    const err = await res.text();
-    failWithApiError(res.status, err);
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      method: "POST",
+      headers: buildHeaders(apiKey),
+      body: formData,
+    });
+  } catch (err) {
+    return { error: await explainNetworkError(err, url) };
   }
 
-  return res.json() as Promise<Record<string, unknown>>;
+  if (!res.ok) {
+    return { error: formatApiError(res.status, await res.text()) };
+  }
+
+  return { data: (await res.json()) as Record<string, unknown> };
 }
 
 /**
