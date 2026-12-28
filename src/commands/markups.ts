@@ -222,25 +222,6 @@ export function formatMarkupDetail(m: Markup): string {
 
 // ─── command wrappers ───────────────────────────────────────────────────────
 
-/** Flags that never take a value; the shared parser would swallow the next word. */
-const BOOLEAN_FLAGS = new Set(["--json", "--help", "-h"]);
-
-/**
- * parseFlags, but `--json` (and help) never consume the next argument:
- * `resolve m1 --json "Fixed in v4"` must leave the text positional so it is
- * rejected, not silently taken as the flag's value.
- */
-export function parseMarkupArgs(args: string[]): ReturnType<typeof parseFlags> {
-  // Only before `--`: everything after it is literal text (`reply m1 -- --json`).
-  const end = args.indexOf("--");
-  const head = end === -1 ? args : args.slice(0, end);
-  const tail = end === -1 ? [] : args.slice(end);
-  return parseFlags([
-    ...head.map((a) => (BOOLEAN_FLAGS.has(a) ? `--${a.replace(/^-+/, "")}=` : a)),
-    ...tail,
-  ]);
-}
-
 function failOnExtraPositionals(positional: string[], usage: string): void {
   if (positional.length <= 1) return;
   console.error("Expected exactly one id.");
@@ -277,7 +258,7 @@ export async function markupsCommand(args: string[]) {
 
 
 async function markupsList(args: string[]) {
-  const { flags, positional } = parseMarkupArgs(args);
+  const { flags, positional } = parseFlags(args);
   const usage =
     "Usage: dillion artifacts markups list <report-id> [--version N] [--status open|resolved|all] [--author <user-id>|me] [--json]";
   failOnUnknownFlags(flags, ["version", "v", "status", "author", "json"], usage);
@@ -303,7 +284,7 @@ async function markupsList(args: string[]) {
 }
 
 async function markupsGet(args: string[]) {
-  const { flags, positional } = parseMarkupArgs(args);
+  const { flags, positional } = parseFlags(args);
   const usage = "Usage: dillion artifacts markups get <markup-id> [--save-ink <dir>] [--json]";
   failOnUnknownFlags(flags, ["save-ink", "json"], usage);
   failOnExtraPositionals(positional, usage);
@@ -340,7 +321,7 @@ async function markupsGet(args: string[]) {
 }
 
 async function markupsReply(args: string[]) {
-  const { flags, positional } = parseMarkupArgs(args);
+  const { flags, positional } = parseFlags(args);
   const usage = 'Usage: dillion artifacts markups reply <markup-id> "<text>"';
   failOnUnknownFlags(flags, ["json"], usage);
   const [markupId, ...textParts] = positional;
@@ -361,7 +342,7 @@ async function markupsReply(args: string[]) {
 }
 
 async function markupsSetStatus(args: string[], action: "resolve" | "reopen") {
-  const { flags, positional } = parseMarkupArgs(args);
+  const { flags, positional } = parseFlags(args);
   const usage = `Usage: dillion artifacts markups ${action} <markup-id> [--note "<text>"]`;
   failOnUnknownFlags(flags, ["note", "json"], usage);
   const markupId = positional[0];
