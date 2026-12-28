@@ -5,6 +5,13 @@ interface ParsedArgs {
   positional: string[];
 }
 
+/** Flags that never take a value, so `--wait a.pdf` leaves `a.pdf` positional. */
+const BOOLEAN_FLAGS = new Set([
+  "help", "h", "json", "wait", "force", "all", "blocks", "filters", "latest", "remove", "portal",
+  "no-raw", "memo-chat", "no-memo-chat", "allow-citations", "no-citations", "no-expiry",
+  "clear-domains", "clear-emails", "no-notify", "remove-password", "with-previews",
+]);
+
 export function parseFlags(args: string[]): ParsedArgs {
   const flags: Record<string, string> = {};
   const arrayFlags: Record<string, string[]> = {};
@@ -29,7 +36,7 @@ export function parseFlags(args: string[]): ParsedArgs {
       } else {
         key = arg.slice(2);
         const next = args[i + 1];
-        if (next && !next.startsWith("-")) {
+        if (next && !next.startsWith("-") && !BOOLEAN_FLAGS.has(key)) {
           value = next;
           i++;
         } else {
@@ -39,7 +46,7 @@ export function parseFlags(args: string[]): ParsedArgs {
     } else if (arg.startsWith("-") && arg.length === 2) {
       key = arg.slice(1);
       const next = args[i + 1];
-      if (next && !next.startsWith("-")) {
+      if (next && !next.startsWith("-") && !BOOLEAN_FLAGS.has(key)) {
         value = next;
         i++;
       } else {
