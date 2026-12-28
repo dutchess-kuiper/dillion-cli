@@ -212,11 +212,11 @@ function excludeReportSourcePath(rel: string): boolean {
 
   if (n === "node_modules" || n.startsWith("node_modules/")) return true;
   if (n === "dist" || n.startsWith("dist/")) return true;
-  if (n === ".git" || n.startsWith(".git/")) return true;
-  if (n === ".aws" || n.startsWith(".aws/")) return true;
   if (n.endsWith(".DS_Store")) return true;
 
-  if (n === ".env" || n.startsWith(".env.")) return true;
+  for (const seg of n.split("/")) {
+    if (seg === ".git" || seg === ".aws" || seg.startsWith(".env")) return true;
+  }
   if (base === ".npmrc" || base === ".yarnrc" || base === ".pnp.cjs") return true;
 
   if (/\.(pem|key|p12|pfx|keystore)$/i.test(n)) return true;
